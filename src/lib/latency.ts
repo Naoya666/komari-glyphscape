@@ -23,6 +23,35 @@ export type Tone = "none" | "ok" | "warn" | "hot" | "timeout"
 /** 0 the line's normal, 1 somewhat slower than it, 2 clearly slower. */
 export type Depth = 0 | 1 | 2
 
+/**
+ * Fill the empty slots of a latency strip by holding the last measured value.
+ * A slot is `undefined` when no sample landed in its time bucket; with a probe
+ * interval wider than a bucket (e.g. 300 s probes in 120 s slots) that would
+ * leave most of the strip as grey holes. Carrying the previous reading forward
+ * keeps it a continuous trend. `filled[i]` marks a carried value so a tooltip
+ * can say "延续" instead of implying a sample was taken at that time.
+ * Slots before the first sample have nothing to hold and stay empty.
+ */
+export function carryForward(values: readonly (number | null | undefined)[]): {
+  slots: (number | null | undefined)[]
+  filled: boolean[]
+} {
+  const slots: (number | null | undefined)[] = []
+  const filled: boolean[] = []
+  let held: number | null | undefined = undefined
+  for (const v of values) {
+    if (v === undefined) {
+      slots.push(held)
+      filled.push(held !== undefined)
+    } else {
+      held = v
+      slots.push(v)
+      filled.push(false)
+    }
+  }
+  return { slots, filled }
+}
+
 export function blockTier(v: number | null | undefined, typical: number | null): { tone: Tone; depth: Depth } {
   if (v === undefined) return { tone: "none", depth: 0 }
   if (v === null) return { tone: "timeout", depth: 2 }

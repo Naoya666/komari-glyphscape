@@ -1,5 +1,5 @@
 // The latency strip's colour and depth (latency.ts). Run with `npm test`.
-import { blockTier } from "./latency.ts"
+import { blockTier, carryForward } from "./latency.ts"
 
 let failed = 0
 function eq(got: unknown, want: unknown, what: string) {
@@ -29,6 +29,25 @@ eq(blockTier(260, 255), { tone: "hot", depth: 0 }, "常态就在 250 ms 以上")
 eq(blockTier(null, 105), { tone: "timeout", depth: 2 }, "超时")
 eq(blockTier(undefined, 105), { tone: "none", depth: 0 }, "无数据")
 eq(blockTier(120, null), { tone: "warn", depth: 0 }, "没有常态可比")
+
+// Empty slots carry the last measurement forward. A 300 s probe in 120 s slots
+// yields a measured slot every ~2.5 slots: no grey holes after the first sample.
+eq(carryForward([40, undefined, undefined, 55, undefined]), {
+  slots: [40, 40, 40, 55, 55],
+  filled: [false, true, true, false, true],
+}, "大间隔：空格延续上一次读数")
+// Timeouts (null) are a value too, and hold just like a number.
+eq(carryForward([null, undefined, 30]), {
+  slots: [null, null, 30],
+  filled: [false, true, false],
+}, "超时延续")
+// Slots before the first sample have nothing to hold: stay empty, not filled.
+eq(carryForward([undefined, undefined, 25]), {
+  slots: [undefined, undefined, 25],
+  filled: [false, false, false],
+}, "首个采样前的空格保持空")
+// All empty stays empty.
+eq(carryForward([undefined, undefined]), { slots: [undefined, undefined], filled: [false, false] }, "全空")
 
 if (failed) {
   console.error(`

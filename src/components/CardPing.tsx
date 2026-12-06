@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { history } from "@/lib/api"
-import { blockTier, MID_MS, SLOW_MS } from "@/lib/latency"
+import { blockTier, carryForward, MID_MS, SLOW_MS } from "@/lib/latency"
 import { cn } from "@/lib/utils"
 
 /**
@@ -145,8 +145,10 @@ export type ProbeLine = {
   /** Latest round trip in ms, null for a timeout, undefined when no samples exist in the window. */
   latest: number | null | undefined
   loss: number
-  /** One block per slot: its median, null for a timeout, undefined for no data. */
+  /** One block per slot: its median, null for a timeout, undefined before the first sample. */
   slots: (number | null | undefined)[]
+  /** Per slot: whether the value was carried forward from an earlier sample rather than measured here. */
+  filled: boolean[]
   /** Window start timestamp in unix seconds, for per-slot tooltips. */
   start: number
   typical: number | null
@@ -185,11 +187,15 @@ export function probeLines(data: PingData | null | undefined, wanted: string, ho
       const i = Math.floor(((r.ts - start) / span) * SLOTS)
       if (i >= 0 && i < SLOTS) buckets[i].push(r.latency)
     }
-    const slots = buckets.map((b) => {
+    // Carry the last measured value across empty slots (lib/latency.ts), so a
+    // probe interval wider than a slot (300 s probes in 120 s slots) stays a
+    // continuous trend instead of a row of grey holes.
+    const raw = buckets.map((b) => {
       if (!b.length) return undefined
       const answered = b.filter((v): v is number => v !== null)
       return answered.length ? median(answered) : null
     })
+    const { slots, filled } = carryForward(raw)
     const answered = rows.map((r) => r.latency).filter((v): v is number => v !== null)
     const last = rows[rows.length - 1]
     return {
@@ -198,6 +204,7 @@ export function probeLines(data: PingData | null | undefined, wanted: string, ho
       latest: last ? last.latency : undefined,
       loss: data.loss?.[id] ?? 0,
       slots,
+      filled,
       start,
       typical: median(answered),
     }
@@ -259,7 +266,7 @@ function ProbeRow({ line, hours }: { line: ProbeLine; hours: number }) {
           <span
             key={i}
             className="h-full min-w-0 flex-1 pr-px"
-            data-tip={`${hhmm(line.start + i * step)} · ${v === undefined ? "无数据" : ms(v)}`}
+            data-tip={`${hhmm(line.start + i * step)} · ${v === undefined ? "无数据" : ms(v)}${line.filled[i] ? "（延续）" : ""}`}
           >
             <span className={cn("block h-full w-full rounded-[1px]", shade(v, line.typical))} />
           </span>
