@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { history } from "@/lib/api"
-import { blockTier, carryForward, MID_MS, SLOW_MS } from "@/lib/latency"
+import { blockTier, carryForward, DEFAULT_SLOTS, MID_MS, slotCount, SLOW_MS } from "@/lib/latency"
 import { cn } from "@/lib/utils"
 
 /**
@@ -16,13 +16,11 @@ import { cn } from "@/lib/utils"
  */
 
 type PingPoint = { task_id: number; ts: number; latency: number | null; loss?: number }
-type PingData = { ping?: PingPoint[]; probes?: Record<string, string>; loss?: Record<string, number> }
+type PingData = { ping?: PingPoint[]; probes?: Record<string, string>; loss?: Record<string, number>; step?: number }
 
 export type PingSettings = { show: boolean; probes: string; hours: number }
 export const PingConfig = createContext<PingSettings>({ show: false, probes: "", hours: 1 })
 
-/** How many blocks the strip is drawn in. */
-const SLOTS = 30
 /** How long an answer is kept before the card asks again. */
 const FRESH = 60_000
 
@@ -46,7 +44,7 @@ function load(id: number, hours: number) {
     listeners.get(key)?.forEach((fn) => fn())
     anyListeners.forEach((fn) => fn())
   }
-  history<PingData>(`/nodes/${id}/metrics?series=ping&hours=${hours}&points=${SLOTS * 2}`)
+  history<PingData>(`/nodes/${id}/metrics?series=ping&hours=${hours}&points=${DEFAULT_SLOTS * 2}`)
     .then((data) => done({ data, at: Date.now(), failed: false }))
     // A failure is kept a quarter as long, and what came before stays shown.
     .catch(() => done({ data: have?.data ?? null, at: Date.now() - (FRESH * 3) / 4, failed: true }))
@@ -151,6 +149,8 @@ export type ProbeLine = {
   filled: boolean[]
   /** Window start timestamp in unix seconds, for per-slot tooltips. */
   start: number
+  /** Seconds per slot, so the tooltip time axis follows the adaptive block count. */
+  step: number
   typical: number | null
 }
 
@@ -174,22 +174,29 @@ export function pickProbes(probes: Record<string, string>, wanted: string): [num
   return (carriers.length ? carriers : all).slice(0, 3)
 }
 
-/** The chosen probes' lines over `hours`, ending now, in SLOTS blocks. */
+/**
+ * The chosen probes' lines over `hours`, ending now. Block count follows the
+ * probe interval (one block per interval), so a 300 s probe over an hour draws
+ * 12 blocks with a reading in each instead of 30 blocks mostly empty.
+ */
 export function probeLines(data: PingData | null | undefined, wanted: string, hours: number): ProbeLine[] {
   if (!data?.probes || !data.ping) return []
   const end = Date.now() / 1000
   const span = hours * 3600
   const start = end - span
+  // One slot per probe interval, clamped to a readable range. Falls back to
+  // the old fixed count when the interval wasn't reported.
+  const count = slotCount(data.step, hours)
+  const perSlot = span / count
   return pickProbes(data.probes, wanted).map(([id, name]) => {
     const rows = data.ping!.filter((p) => p.task_id === id).sort((a, b) => a.ts - b.ts)
-    const buckets: (number | null)[][] = Array.from({ length: SLOTS }, () => [])
+    const buckets: (number | null)[][] = Array.from({ length: count }, () => [])
     for (const r of rows) {
-      const i = Math.floor(((r.ts - start) / span) * SLOTS)
-      if (i >= 0 && i < SLOTS) buckets[i].push(r.latency)
+      const i = Math.floor(((r.ts - start) / span) * count)
+      if (i >= 0 && i < count) buckets[i].push(r.latency)
     }
-    // Carry the last measured value across empty slots (lib/latency.ts), so a
-    // probe interval wider than a slot (300 s probes in 120 s slots) stays a
-    // continuous trend instead of a row of grey holes.
+    // Carry the last measured value across the occasional empty slot (a dropped
+    // probe, or a rounding edge), keeping the strip a continuous trend.
     const raw = buckets.map((b) => {
       if (!b.length) return undefined
       const answered = b.filter((v): v is number => v !== null)
@@ -206,6 +213,7 @@ export function probeLines(data: PingData | null | undefined, wanted: string, ho
       slots,
       filled,
       start,
+      step: perSlot,
       typical: median(answered),
     }
   })
@@ -248,14 +256,14 @@ function hhmm(sec: number): string {
 
 /** A probe's row: name, strip, latest, loss. */
 function ProbeRow({ line, hours }: { line: ProbeLine; hours: number }) {
-  const step = (hours * 3600) / SLOTS
+  const step = line.step
   const summary = `最近 ${hours} 小时 · 常态 ${line.typical === null ? "—" : ms(line.typical)}${line.loss > 0 ? ` · 丢包 ${line.loss.toFixed(1)} %` : ""}\n绿 <${MID_MS} ms · 黄 ${MID_MS}–${SLOW_MS} ms · 红 ≥${SLOW_MS} ms / 超时\n颜色越深，比这条线平时越慢`
   return (
     <div className="grid grid-cols-[4.25rem_minmax(0,1fr)_4.75rem] items-center gap-2 text-xs">
       <span className="truncate text-muted-foreground transition-colors group-hover/ping:text-foreground" data-tip={`${line.name} · ${summary}`}>{line.name}</span>
       {/* No hint of its own, and no gaps to fall into: each slot wraps the 1 px
-          hairline after it as padding around the painted bar, so all 30 bars
-          keep identical width and corners while a pointer sweeping across goes
+          hairline after it as padding around the painted bar, so every bar
+          keeps identical width and corners while a pointer sweeping across goes
           slot to slot with zero long-summary flashes in between. */}
       <span
         className="-mr-px flex h-2.5 min-w-0"

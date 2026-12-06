@@ -1,5 +1,5 @@
 // The latency strip's colour and depth (latency.ts). Run with `npm test`.
-import { blockTier, carryForward } from "./latency.ts"
+import { blockTier, carryForward, slotCount } from "./latency.ts"
 
 let failed = 0
 function eq(got: unknown, want: unknown, what: string) {
@@ -48,6 +48,15 @@ eq(carryForward([undefined, undefined, 25]), {
 }, "首个采样前的空格保持空")
 // All empty stays empty.
 eq(carryForward([undefined, undefined]), { slots: [undefined, undefined], filled: [false, false] }, "全空")
+
+// Adaptive block count: one block per probe interval.
+eq(slotCount(300, 1), 12, "300 s 间隔 / 1 小时 = 12 格")
+eq(slotCount(300, 6), 60, "300 s 间隔 / 6 小时 达到上限 60 格")
+eq(slotCount(60, 1), 60, "60 s 间隔 / 1 小时 = 60 格")
+eq(slotCount(600, 1), 8, "600 s 间隔 / 1 小时 达到下限 8 格")
+eq(slotCount(undefined, 1), 30, "未知间隔回退到 30 格")
+eq(slotCount(0, 1), 30, "间隔为 0 回退到 30 格")
+eq(slotCount(300, 0), 30, "窗口为 0 回退到 30 格")
 
 if (failed) {
   console.error(`
