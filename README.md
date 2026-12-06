@@ -40,7 +40,19 @@
 
 ## 安装与更新
 
-在 Komari 后台 **主题管理** 上传安装包 `komari-glyphscape-theme.zip`，设为当前主题即可。
+### 从 GitHub 导入（推荐）
+
+Komari 后台 **主题管理 → 导入主题**，填入仓库地址即可，Komari 会自动拉取最新 Release 的主题包安装：
+
+```text
+https://github.com/jynn77/komari-glyphscape
+```
+
+之后有新版本，在主题卡片点「更新」即可， Komari 会再次从最新 Release 拉取。
+
+### 手动上传
+
+在 Komari 后台 **主题管理** 上传安装包 `komari-glyphscape-theme.zip`，设为当前主题即可。安装包可从 [Releases](https://github.com/jynn77/komari-glyphscape/releases/latest) 下载，或自行构建：
 
 ```bash
 npm ci
