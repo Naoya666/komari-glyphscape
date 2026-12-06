@@ -1,0 +1,107 @@
+{
+  "name": { "zh-CN": "字景 · Glyphscape (Komari)", "en": "Glyphscape (Komari)" },
+  "short": "glyphscape",
+  "description": {
+    "zh-CN": "字符场景主题（Komari 移植版）：锦鲤/幽灵双场景、点阵地球仪、三网延迟与双币折算。",
+    "en": "Glyphscape port for Komari: dual ASCII scenes, dot-matrix globe, tri-carrier latency and dual-currency cost."
+  },
+  "version": "1.0.0",
+  "author": "Ethan2258 (original), port by WorkBuddy",
+  "url": "https://github.com/Ethan2258/monitor-theme-Glyphscape",
+  "preview": "preview.png",
+  "configuration": {
+    "type": "managed",
+    "name": { "zh-CN": "字景主题设置", "en": "Glyphscape settings" },
+    "data": [
+      { "name": { "zh-CN": "基础", "en": "General" }, "type": "title" },
+      {
+        "key": "notice", "type": "string", "default": "",
+        "name": { "zh-CN": "公告", "en": "Notice" },
+        "help": "显示在首页顶部，留空不显示"
+      },
+      {
+        "key": "show_summary", "type": "switch", "default": true,
+        "name": { "zh-CN": "显示总览", "en": "Show summary" },
+        "help": "页首总览：在线数、实时网速、今日流量、月均支出、剩余价值、最近到期"
+      },
+      {
+        "key": "show_globe", "type": "switch", "default": true,
+        "name": { "zh-CN": "显示地球仪", "en": "Show globe" },
+        "help": "页首的点阵地球仪和地区标签，点击可按地区筛选节点"
+      },
+      {
+        "key": "show_toolbar", "type": "switch", "default": true,
+        "name": { "zh-CN": "显示搜索与排序", "en": "Show search and sort" },
+        "help": "节点列表上方右侧的搜索框和排序方式"
+      },
+      {
+        "key": "color_mode", "type": "select", "default": "auto", "options": "auto,light,dark",
+        "name": { "zh-CN": "默认配色", "en": "Default color mode" },
+        "help": "跟随系统 / 浅色（暖纸·阴天）/ 深色（暖墨·长夜）；访客自己切换过后以他为准"
+      },
+      {
+        "key": "footer", "type": "string", "default": "",
+        "name": { "zh-CN": "页脚文字", "en": "Footer text" },
+        "help": "显示在页面底部，留空不显示"
+      },
+      { "name": { "zh-CN": "价格", "en": "Pricing" }, "type": "title" },
+      {
+        "key": "show_price", "type": "switch", "default": true,
+        "name": { "zh-CN": "显示价格", "en": "Show price" },
+        "help": "节点卡片和详情页上的价格、付款周期和剩余价值"
+      },
+      {
+        "key": "show_cost", "type": "switch", "default": true,
+        "name": { "zh-CN": "显示月均支出", "en": "Show monthly cost" },
+        "help": "总览里按月折算的支出合计和剩余价值合计"
+      },
+      {
+        "key": "primary_currency", "type": "select", "default": "CNY", "options": "CNY,USD",
+        "name": { "zh-CN": "主要货币", "en": "Primary currency" },
+        "help": "合计和剩余价值以它为主，另一种写在旁边"
+      },
+      {
+        "key": "live_rates", "type": "switch", "default": true,
+        "name": { "zh-CN": "实时汇率", "en": "Live exchange rates" },
+        "help": "访客浏览器每天自动取最新汇率；关掉则用内置参考汇率，不向第三方发请求"
+      },
+      { "name": { "zh-CN": "延迟", "en": "Latency" }, "type": "title" },
+      {
+        "key": "show_ping", "type": "switch", "default": true,
+        "name": { "zh-CN": "显示三网延迟", "en": "Show tri-carrier latency" },
+        "help": "卡片底部和详情页显示各探测点的当前延迟、色块条和丢包率。需在 Komari 后台配置延迟监控任务"
+      },
+      {
+        "key": "ping_probes", "type": "string", "default": "",
+        "name": { "zh-CN": "显示的探测点", "en": "Probes to show" },
+        "help": "按名称填写，逗号分隔，如：电信,联通,移动。留空自动选电信/联通/移动，没有时取前三个"
+      },
+      {
+        "key": "ping_hours", "type": "select", "default": "1", "options": "1,6,24",
+        "name": { "zh-CN": "色块时间范围", "en": "Latency strip range" },
+        "help": "卡片上色块条覆盖的时间：1 / 6 / 24 小时"
+      },
+      { "name": { "zh-CN": "背景场景", "en": "Scene" }, "type": "title" },
+      {
+        "key": "pond", "type": "switch", "default": true,
+        "name": { "zh-CN": "显示背景场景", "en": "Show background scene" },
+        "help": "页首的字符场景。访客也可以在页头自己切换或收起"
+      },
+      {
+        "key": "scene", "type": "select", "default": "pond", "options": "pond,wraith",
+        "name": { "zh-CN": "默认场景", "en": "Default scene" },
+        "help": "锦鲤池塘配暖纸暖墨，幽灵鬼域配灰绿阴天与长夜"
+      },
+      {
+        "key": "pond_feed", "type": "switch", "default": true,
+        "name": { "zh-CN": "允许投喂", "en": "Allow feeding" },
+        "help": "锦鲤池塘里，点击空白水面撒鱼食"
+      },
+      {
+        "key": "pond_fish", "type": "select", "default": "auto", "options": "auto,few,many",
+        "name": { "zh-CN": "锦鲤数量", "en": "Koi count" },
+        "help": "按窗口大小 / 少 / 多"
+      }
+    ]
+  }
+}
