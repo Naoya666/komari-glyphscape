@@ -8,7 +8,7 @@
     "demo": "vite --mode demo --port 5173 --strictPort",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node src/lib/format.test.ts && node src/lib/api.test.ts && node src/lib/cost.test.ts && node src/lib/globe.test.ts && node src/lib/filter.test.ts && node src/lib/latency.test.ts",
+    "test": "node src/lib/format.test.ts && node src/lib/api.test.ts && node src/lib/cost.test.ts && node src/lib/globe.test.ts && node src/lib/filter.test.ts && node src/lib/latency.test.ts && node src/lib/komari.test.ts",
     "preview": "vite preview",
     "land": "node scripts/landmask.mjs",
     "pack": "npm run build && node scripts/pack.mjs",

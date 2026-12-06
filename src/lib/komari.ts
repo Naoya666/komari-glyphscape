@@ -230,6 +230,50 @@ export function ts(value: string | undefined): number {
 /** Komari sends bytes/sec for net_in/net_out, cumulative bytes for total*. */
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0)
 
+/**
+ * Komari stores a node's region as a Unicode flag emoji (e.g. 🇭🇰), produced
+ * server-side from the GeoIP ISO code with
+ * `rune(0x1F1E6 + (letter - 'A'))`. The theme's globe (`placeOf`) and flags
+ * (`/flags/XX.svg`) both need a two-letter ISO code, so convert it back. Also
+ * accept a plain ISO code and a few common names/aliases an operator might put
+ * in `region` by hand. Anything unrecognised is returned upper-cased, which
+ * simply has no marker/flag rather than breaking the page.
+ */
+const REGION_ALIASES: Record<string, string> = {
+  CN: "CN", CHINA: "CN", 中国: "CN", 中国大陆: "CN", 中国大陆地区: "CN", 中华人民共和国: "CN",
+  HK: "HK", HONGKONG: "HK", "HONG KONG": "HK", 香港: "HK", 中国香港: "HK",
+  MO: "MO", MACAO: "MO", MACAU: "MO", 澳门: "MO", 中国澳门: "MO",
+  TW: "TW", TAIWAN: "TW", 台湾: "TW", 台灣: "TW", 中国台湾: "TW",
+  US: "US", USA: "US", AMERICA: "US", "UNITED STATES": "US", 美国: "US",
+  JP: "JP", JAPAN: "JP", 日本: "JP",
+  KR: "KR", KOREA: "KR", "SOUTH KOREA": "KR", 韩国: "KR", 南韩: "KR",
+  SG: "SG", SINGAPORE: "SG", 新加坡: "SG",
+  GB: "GB", UK: "GB", "UNITED KINGDOM": "GB", BRITAIN: "GB", 英国: "GB",
+  DE: "DE", GERMANY: "DE", 德国: "DE",
+  FR: "FR", FRANCE: "FR", 法国: "FR",
+  RU: "RU", RUSSIA: "RU", 俄罗斯: "RU",
+  CA: "CA", CANADA: "CA", 加拿大: "CA",
+  AU: "AU", AUSTRALIA: "AU", 澳大利亚: "AU", 澳洲: "AU",
+  IN: "IN", INDIA: "IN", 印度: "IN",
+}
+
+export function regionToCode(region: string | undefined): string {
+  const raw = (region || "").trim()
+  if (!raw) return ""
+  // A regional-indicator pair: 🇦 (U+1F1E6) .. 🇿 (U+1F1FF) -> A .. Z.
+  const chars = Array.from(raw)
+  if (chars.length >= 2) {
+    const [a, b] = [chars[0].codePointAt(0)!, chars[1].codePointAt(0)!]
+    const RI = 0x1f1e6
+    if (a >= RI && a <= 0x1f1ff && b >= RI && b <= 0x1f1ff) {
+      return String.fromCharCode(65 + (a - RI), 65 + (b - RI))
+    }
+  }
+  const upper = raw.toUpperCase()
+  if (/^[A-Z]{2}$/.test(upper)) return upper
+  return REGION_ALIASES[upper] ?? REGION_ALIASES[raw] ?? upper
+}
+
 /** Map a Komari node + live stats into the theme's Metrics. */
 export function toMetrics(stats: KStats | undefined, node: KNode | undefined): Metrics | null {
   if (!stats) return null
@@ -277,7 +321,7 @@ export function toNode(n: KNode, stats: KStats | undefined, online: boolean, now
     sort: num(n.weight),
     public: !n.hidden,
     online,
-    country: (n.region || "").toUpperCase(),
+    country: regionToCode(n.region),
     group: n.group || undefined,
     public_remark: n.public_remark || undefined,
     last_seen: lastSeen,

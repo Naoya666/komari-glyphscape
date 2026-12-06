@@ -51,6 +51,10 @@ npm run pack:komari   # 构建并打包生成 komari-glyphscape-theme.zip
 
 主题静态资源由 Komari 挂载在 `/themes/glyphscape/` 下，同时通过其 SPA 回退映射到站点根路径（`/assets/...`、`/flags/...`、`/boot.js`），因此主题内的绝对路径引用可正常工作。
 
+### 地区显示与 GeoIP
+
+地球仪位置点、国旗和地区筛选芯片来自节点的 `region` 字段。Komari 的 GeoIP 会在节点上报时按 IP 把 `region` 写成国旗 emoji（如 🇭🇰），主题会自动转换回 ISO 代码。请在 Komari 后台开启 **GeoIP**，否则 `region` 为空、地图上不会有位置点。若你手动填写地区，写 ISO 两位码（如 `HK`、`US`）或常见中文/英文名称均可识别。
+
 ## 主题设置
 
 所有配置项在 Komari 主题设置中调整，保存后刷新公开页生效（设置公开可读，只控制展示不管权限）：
