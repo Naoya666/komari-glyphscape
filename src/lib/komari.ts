@@ -445,9 +445,19 @@ export function toPingHistory(h: KPingHistory | null): {
   const records = h?.records ?? []
   const probes: Record<string, string> = {}
   const loss: Record<string, number> = {}
+  let stepFromTask: number | undefined
   for (const t of tasks) {
     probes[String(t.id)] = t.name
     if (typeof t.loss === "number") loss[String(t.id)] = t.loss
+    // Komari reports the configured probe interval (seconds) on every task.
+    // Trust it over timestamps: on 6h/24h windows the server downsamples the
+    // record list (SamplePingRecordsByTask), which spaces points much further
+    // apart than the real interval and would inflate the step and shrink the
+    // strip to its minimum. Different tasks normally share an interval; if
+    // they don't, the smallest keeps the strip as fine-grained as the data.
+    if (typeof t.interval === "number" && t.interval > 0) {
+      stepFromTask = stepFromTask === undefined ? t.interval : Math.min(stepFromTask, t.interval)
+    }
   }
   const ping = records
     .map((r) => ({
@@ -457,6 +467,11 @@ export function toPingHistory(h: KPingHistory | null): {
     }))
     .filter((p) => p.ts > 0)
     .sort((a, b) => a.ts - b.ts)
-  const step = records.length >= 2 ? stepOf(records.map((r) => ({ time: r.time }))) : 60
+  // Fall back to the gap between distinct timestamps only when the task did
+  // not report an interval. De-duplicate first: records of several tasks share
+  // the same instants, which would otherwise collapse the median gap to ~0.
+  const step = stepFromTask ?? (records.length >= 2
+    ? stepOf([...new Set(records.map((r) => r.time))].map((time) => ({ time })))
+    : 60)
   return { ping, probes, loss, step }
 }
