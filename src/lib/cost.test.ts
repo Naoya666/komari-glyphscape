@@ -16,11 +16,13 @@ const plan = (price: number, billing_cycle: string, currency = "USD") => ({ pric
 
 eq(cycleMonths("yearly"), 12, "带名字的周期")
 eq(cycleMonths("60m"), 60, "<n>m 是月数")
+near(cycleMonths("15d"), 0.49, "<n>d 按天折算月数")
 eq(cycleMonths("once"), 0, "一次性没有周期")
 eq(Number.isNaN(cycleMonths("weekly")), true, "不认识的周期是 NaN")
 
 near(monthly(plan(120, "yearly")), 10, "年付摊到每月")
 near(monthly(plan(30, "quarterly")), 10, "季付摊到每月")
+near(remaining(plan(10, "10d"), 5), 5, "按天周期剩余一半值一半")
 eq(monthly(plan(0, "monthly")), null, "免费的节点不计入")
 eq(monthly(plan(120, "once")), null, "一次性不是每月的支出")
 eq(monthly(plan(120, "weekly")), null, "不认识的周期不计入")

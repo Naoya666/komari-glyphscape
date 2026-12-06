@@ -8,10 +8,18 @@ type Priced = { price: number; currency: string; billing_cycle: string }
 // length as `<n>m`.
 const NAMED: Record<string, number> = { monthly: 1, quarterly: 3, semiannual: 6, yearly: 12, biennial: 24, triennial: 36 }
 
+/** A month as a share of a year, so twelve of them are one year whichever months they are. */
+const DAYS_PER_MONTH = 365.25 / 12
+
 /** Months in a billing cycle: 0 for a one-off purchase, NaN for a value this theme does not know. */
 export function cycleMonths(cycle: string): number {
   if (cycle === "once") return 0
-  return NAMED[cycle] ?? Number(/^(\d+)m$/.exec(cycle)?.[1])
+  if (NAMED[cycle] !== undefined) return NAMED[cycle]
+  const months = /^(\d+)m$/.exec(cycle)?.[1]
+  if (months) return Number(months)
+  const days = /^(\d+)d$/.exec(cycle)?.[1]
+  if (days) return Number(days) / DAYS_PER_MONTH
+  return Number.NaN
 }
 
 /**
@@ -23,9 +31,6 @@ export function monthly(node: Priced): number | null {
   const months = cycleMonths(node.billing_cycle)
   return node.price > 0 && months > 0 ? node.price / months : null
 }
-
-/** A month as a share of a year, so twelve of them are one year whichever months they are. */
-const DAYS_PER_MONTH = 365.25 / 12
 
 /**
  * The share of the current price that the days until expiry are worth: what the

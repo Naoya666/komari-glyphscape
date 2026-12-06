@@ -3,8 +3,8 @@ import { useEffect, useState } from "react"
 import { readNodesSnapshot, recordNodesSnapshot } from "./admin.ts"
 import { whenStill } from "./still.ts"
 import {
-  type KLive, type KLoadHistory, type KNode, type KPingHistory,
-  toNodes, toMetricsHistory, toPingHistory, uuidOf, idOf,
+  type DayTraffic, type KLive, type KLoadHistory, type KNode, type KPingHistory,
+  computeDayTraffic, localDayStart, toNodes, toMetricsHistory, toPingHistory, uuidOf, idOf,
 } from "./komari.ts"
 
 export type Metrics = {
@@ -295,6 +295,47 @@ export function history<T>(path: string, priority = false, attempt = 0): Promise
 // sum missing some of them would draw a dip that never happened.
 const BACKFILL_MAX = 48
 
+// Cached daily traffic baselines keyed by node UUID, kept across route changes
+// and refreshed once per local calendar day (or on tab resume).
+const dayTrafficCache = new Map<string, DayTraffic>()
+const dayTrafficPending = new Set<string>()
+
+async function loadDayTraffic(uuids: string[], onUpdated: () => void, force = false) {
+  if (!uuids.length || uuids.length > BACKFILL_MAX) return
+  const now = Date.now()
+  const dayStart = localDayStart(now)
+  const wanted = uuids.filter((uuid) => {
+    const key = `${dayStart}:${uuid}`
+    if (dayTrafficPending.has(key)) return false
+    if (force) return true
+    const cached = dayTrafficCache.get(uuid)
+    return !cached || cached.dayStart !== dayStart
+  })
+  if (!wanted.length) return
+
+  const hours = Math.min(25, Math.max(1, Math.ceil((now - dayStart) / 3_600_000) + 1))
+  for (const uuid of wanted) dayTrafficPending.add(`${dayStart}:${uuid}`)
+
+  let updated = false
+  try {
+    const results = await Promise.allSettled(
+      wanted.map((uuid) =>
+        history<KLoadHistory>(`/records/load?uuid=${encodeURIComponent(uuid)}&hours=${hours}`)
+          .then((raw) => ({ uuid, day: computeDayTraffic(raw?.records ?? [], dayStart) })),
+      ),
+    )
+    for (const r of results) {
+      if (r.status === "fulfilled") {
+        dayTrafficCache.set(r.value.uuid, r.value.day)
+        updated = true
+      }
+    }
+  } finally {
+    for (const uuid of wanted) dayTrafficPending.delete(`${dayStart}:${uuid}`)
+  }
+  if (updated) onUpdated()
+}
+
 /**
  * Fills the line between `from` and `to` (ms) from the hub's minute buckets of
  * every node in `ids`, each placed at its bucket's middle, wherever no entry
@@ -409,12 +450,24 @@ export function useNodes() {
     let gap = true
     let previous = new Map<number, Node>()
 
+    let epoch = 0
     const merge = () => {
-      const list = toNodes(staticList, live)
+      const now = Date.now()
+      const list = toNodes(staticList, live, now, dayTrafficCache)
       const safe = reuseNodes(previous, safeNodes(list))
       previous = new Map(safe.map((n) => [n.id, n]))
-      const now = Date.now()
-      if (gap) void backfill(safe.filter((n) => n.online && n.metrics).map((n) => n.id), now - SPEED_WINDOW, now)
+      const started = epoch
+      const visibleUuids = staticList.filter((n) => !n.hidden).map((n) => n.uuid)
+      if (gap) {
+        void backfill(safe.filter((n) => n.online && n.metrics).map((n) => n.id), now - SPEED_WINDOW, now)
+        void loadDayTraffic(visibleUuids, () => {
+          if (started === epoch) merge()
+        }, true)
+      } else {
+        void loadDayTraffic(visibleUuids, () => {
+          if (started === epoch) merge()
+        })
+      }
       gap = false
       sample(safe, now)
       whenStill("nodes", () => {
@@ -437,7 +490,6 @@ export function useNodes() {
     }
 
     // Fetch static info. Resolves once; live updates come from the socket.
-    let epoch = 0
     const fetchStatic = () => {
       const started = epoch
       return api<KNode[]>("/nodes")

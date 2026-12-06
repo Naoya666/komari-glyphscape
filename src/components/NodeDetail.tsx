@@ -1034,4 +1034,4 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
 }
 
 /** How a plan counts traffic against its quota. */
-const TRAFFIC_MODES: Record<string, string> = { sum: "双向", up: "仅上行", down: "仅下行", max: "上下行取大" }
+const TRAFFIC_MODES: Record<string, string> = { sum: "双向", up: "仅上行", down: "仅下行", max: "上下行取大", min: "上下行取小" }

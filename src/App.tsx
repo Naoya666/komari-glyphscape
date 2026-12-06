@@ -393,8 +393,9 @@ export default function App() {
       api<KPublic["data"]>("/public").catch(() => null),
     ])
       .then(([who, pub]) => {
+        // Komari's `record_preserve_time` is stored in hours (e.g. 720 = 30 days).
         const days = pub?.record_preserve_time
-          ? Math.max(1, Math.round(Number(pub.record_preserve_time) / 86400))
+          ? Math.max(1, Math.round(Number(pub.record_preserve_time) / 24))
           : 7
         const next: Me = {
           authed: !!who?.logged_in,

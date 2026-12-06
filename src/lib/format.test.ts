@@ -152,6 +152,7 @@ eq(Math.round(sinceSeen({ last_seen: Date.now() / 1000 - 300 })), 300, "旧 hub 
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
   }
   eq(daysUntil(at(10)), 10, "十天后")
+  eq(daysUntil(`${at(10)}T00:00:00Z`) !== null, true, "兼容 ISO 时间戳")
   eq(daysUntil(at(-3)), -3, "已过期为负")
   eq(daysUntil(null), null, "无到期日")
   eq(daysUntil("不是日期"), null, "无法解析的日期")
@@ -178,8 +179,8 @@ eq(uptime(2 * 86400 + 5 * 3600), "2 天 5 小时", "超过一天不再写分钟"
   eq(despike([180, 181, 180, 180, 181, 180, 180]), [180, 181, 180, 180, 181, 180, 180], "1 ms 抖动原样保留")
 }
 
-// 旧 hub 存名称，新 hub 把其余长度存成 `<n>m`；两种写法同一个长度读法一致。
-eq(["yearly", "12m", "60m", "18m", "once", "weekly"].map(cycle), ["年付", "年付", "5 年付", "18 个月付", "一次性", "weekly"], "付款周期")
+// 旧 hub 存名称，新 hub 把其余长度存成 `<n>m`，自定义天数存成 `<n>d`。
+eq(["yearly", "12m", "60m", "18m", "14d", "once", "weekly"].map(cycle), ["年付", "年付", "5 年付", "18 个月付", "14 天付", "一次性", "weekly"], "付款周期")
 
 // money: zh-CN whatever the browser's language, so US$ stands apart from HK$
 // and JP¥ from ¥; a code Intl refuses is shown rather than thrown.

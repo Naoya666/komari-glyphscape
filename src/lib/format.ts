@@ -74,7 +74,11 @@ export function uptime(seconds: number): string {
 /** Whole days until a date, negative once it has passed. */
 export function daysUntil(date?: string | null): number | null {
   if (!date) return null
-  const target = new Date(`${date}T00:00:00`).getTime()
+  const raw = date.trim()
+  if (!raw) return null
+  const target = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+    ? new Date(`${raw}T00:00:00`).getTime()
+    : Date.parse(raw.includes("T") ? raw : raw.replace(" ", "T"))
   if (Number.isNaN(target)) return null
   return Math.ceil((target - Date.now()) / 86400000)
 }
@@ -117,12 +121,14 @@ export function money(amount: number, currency: string): string {
 const NAMED_CYCLES: Record<string, number> = { monthly: 1, quarterly: 3, semiannual: 6, yearly: 12, biennial: 24, triennial: 36 }
 const CYCLE_WORDS: Record<number, string> = { 1: "月付", 3: "季付", 6: "半年付", 12: "年付" }
 
-/** How a billing cycle reads: 月付, 5 年付, 18 个月付, 一次性. */
+/** How a billing cycle reads: 月付, 5 年付, 18 个月付, 14 天付, 一次性. */
 export function cycle(billing: string): string {
   if (billing === "once") return "一次性"
   const months = NAMED_CYCLES[billing] ?? Number(/^(\d+)m$/.exec(billing)?.[1])
-  if (!months) return billing
-  return CYCLE_WORDS[months] ?? (months % 12 ? `${months} 个月付` : `${months / 12} 年付`)
+  if (months) return CYCLE_WORDS[months] ?? (months % 12 ? `${months} 个月付` : `${months / 12} 年付`)
+  const days = /^(\d+)d$/.exec(billing)?.[1]
+  if (days) return `${Number(days)} 天付`
+  return billing
 }
 
 // Built once: a clock is printed for every tick and every hovered bucket, and an

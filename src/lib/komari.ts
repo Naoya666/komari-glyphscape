@@ -304,17 +304,278 @@ export function toMetrics(stats: KStats | undefined, node: KNode | undefined): M
   }
 }
 
+// ---------------------------------------------------------------------------
+// Komari billing / currency / expiry / daily traffic normalization
+// ---------------------------------------------------------------------------
+
+/**
+ * Komari stores currency as a display symbol (`¥`, `$`, `€`, `HK$`, ...) or
+ * occasionally an ISO code. Glyphscape's exchange-rate table and Intl currency
+ * formatter expect ISO-4217 3-letter codes (`CNY`, `USD`, `EUR`, ...).
+ */
+const CURRENCY_ALIASES: Record<string, string> = {
+  "¥": "CNY",
+  "￥": "CNY",
+  "CN¥": "CNY",
+  RMB: "CNY",
+  元: "CNY",
+  $: "USD",
+  US$: "USD",
+  "€": "EUR",
+  "£": "GBP",
+  HK$: "HKD",
+  NT$: "TWD",
+  TW$: "TWD",
+  "JP¥": "JPY",
+  S$: "SGD",
+  SG$: "SGD",
+  A$: "AUD",
+  AU$: "AUD",
+  C$: "CAD",
+  CA$: "CAD",
+  NZ$: "NZD",
+  "₩": "KRW",
+  "₽": "RUB",
+  "₹": "INR",
+  "฿": "THB",
+  RM: "MYR",
+  "₫": "VND",
+  "₱": "PHP",
+  "₺": "TRY",
+  "ZŁ": "PLN",
+  R$: "BRL",
+  RP: "IDR",
+  CHF: "CHF",
+  FR: "CHF",
+}
+
+export function currencyToCode(currency: string | undefined): string {
+  const raw = (currency || "").trim()
+  if (!raw) return "USD"
+  const upper = raw.toUpperCase()
+  if (/^[A-Z]{3}$/.test(upper)) return upper
+  return CURRENCY_ALIASES[upper] ?? CURRENCY_ALIASES[raw] ?? raw
+}
+
+/**
+ * Komari expresses a billing cycle as an integer day count (`30`, `90`, `180`,
+ * `365`, `730`, ...) or `-1` for a one-time / lifetime plan. Translate standard
+ * periods into the theme's cycle strings (`monthly`, `yearly`, `<n>m`, `once`)
+ * and preserve custom day counts as `<n>d`.
+ */
+export function billingCycleToTheme(days: number | undefined): string {
+  if (days == null || !Number.isFinite(days)) return ""
+  if (days === -1) return "once"
+  if (days <= 0) return ""
+  const rounded = Math.round(days)
+  if (rounded >= 28 && rounded <= 31) return "monthly"
+  if (rounded >= 89 && rounded <= 92) return "quarterly"
+  if (rounded >= 180 && rounded <= 184) return "semiannual"
+  if (rounded >= 360 && rounded <= 366) return "yearly"
+  if (rounded % 365 === 0) return `${(rounded / 365) * 12}m`
+  if (rounded % 30 === 0) return `${rounded / 30}m`
+  return `${rounded}d`
+}
+
+/**
+ * Komari returns `expired_at` as an RFC3339 / ISO timestamp (and Go zero time
+ * `0001-01-01T00:00:00Z` when unset). Glyphscape expects a plain `YYYY-MM-DD`
+ * date string or `null`.
+ */
+export function normalizeExpiry(expiredAt: string | null | undefined): string | null {
+  const raw = (expiredAt || "").trim()
+  if (!raw) return null
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const year = Number(raw.slice(0, 4))
+    return year > 1970 ? raw : null
+  }
+  const normalized = raw.includes("T") ? raw : raw.replace(" ", "T")
+  const ms = Date.parse(normalized)
+  if (!Number.isFinite(ms)) return null
+  const d = new Date(ms)
+  if (d.getUTCFullYear() <= 1970) return null
+  const yyyy = String(d.getFullYear()).padStart(4, "0")
+  const mm = String(d.getMonth() + 1).padStart(2, "0")
+  const dd = String(d.getDate()).padStart(2, "0")
+  return `${yyyy}-${mm}-${dd}`
+}
+
+export type DayTraffic = {
+  /** Local midnight (epoch ms) this baseline belongs to. */
+  dayStart: number
+  /** Bytes accumulated from `dayStart` through the last history record. */
+  rx: number
+  tx: number
+  /** Cumulative counters at the last history record used to build `rx`/`tx`. */
+  lastTotalDown: number
+  lastTotalUp: number
+  /** True when derived from cumulative `net_total_down`/`net_total_up` counters. */
+  hasCounters: boolean
+}
+
+/** Start of the local calendar day containing `now` (epoch ms). */
+export function localDayStart(now = Date.now()): number {
+  const d = new Date(now)
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+}
+
+const MIDNIGHT_ANCHOR_MAX_AGE = 2 * 3_600_000
+
+/**
+ * Derive today's download/upload traffic for one node from Komari's
+ * `/api/records/load` history. Prefers monotonic `net_total_down`/`net_total_up`
+ * counter deltas (handling counter resets and midnight boundary interpolation),
+ * falling back to integrating `net_in`/`net_out` rates if cumulative counters
+ * are absent.
+ */
+export function computeDayTraffic(records: KRecord[], dayStart: number): DayTraffic {
+  const pts = records
+    .map((r) => ({
+      t: ts(r.time),
+      down: num(r.net_total_down),
+      up: num(r.net_total_up),
+      rxRate: num(r.net_in),
+      txRate: num(r.net_out),
+    }))
+    .filter((p) => p.t > 0)
+    .sort((a, b) => a.t - b.t)
+
+  if (!pts.length) {
+    return { dayStart, rx: 0, tx: 0, lastTotalDown: 0, lastTotalUp: 0, hasCounters: false }
+  }
+
+  const hasCounters = pts.some((p) => p.down > 0 || p.up > 0)
+  if (hasCounters) {
+    let beforeIdx = -1
+    let firstTodayIdx = -1
+    for (let i = 0; i < pts.length; i++) {
+      if (pts[i].t <= dayStart) beforeIdx = i
+      if (firstTodayIdx === -1 && pts[i].t >= dayStart) firstTodayIdx = i
+    }
+
+    if (firstTodayIdx === -1) {
+      if (beforeIdx !== -1 && dayStart - pts[beforeIdx].t <= MIDNIGHT_ANCHOR_MAX_AGE) {
+        return {
+          dayStart,
+          rx: 0,
+          tx: 0,
+          lastTotalDown: pts[beforeIdx].down,
+          lastTotalUp: pts[beforeIdx].up,
+          hasCounters: true,
+        }
+      }
+      return { dayStart, rx: 0, tx: 0, lastTotalDown: 0, lastTotalUp: 0, hasCounters: false }
+    }
+
+    const startIdx =
+      beforeIdx !== -1 && dayStart - pts[beforeIdx].t <= MIDNIGHT_ANCHOR_MAX_AGE
+        ? beforeIdx
+        : firstTodayIdx
+
+    let rx = 0
+    let tx = 0
+    for (let i = startIdx + 1; i < pts.length; i++) {
+      const prev = pts[i - 1]
+      const curr = pts[i]
+      if (curr.t < dayStart) continue
+      const dDown = curr.down >= prev.down ? curr.down - prev.down : curr.down
+      const dUp = curr.up >= prev.up ? curr.up - prev.up : curr.up
+      if (prev.t < dayStart && curr.t > dayStart) {
+        const ratio = (curr.t - dayStart) / (curr.t - prev.t)
+        rx += curr.down >= prev.down ? dDown * ratio : curr.down
+        tx += curr.up >= prev.up ? dUp * ratio : curr.up
+      } else {
+        rx += dDown
+        tx += dUp
+      }
+    }
+
+    const last = pts[pts.length - 1]
+    return {
+      dayStart,
+      rx: Math.max(0, Math.round(rx)),
+      tx: Math.max(0, Math.round(tx)),
+      lastTotalDown: last.down,
+      lastTotalUp: last.up,
+      hasCounters: true,
+    }
+  }
+
+  // Fallback when load records lack cumulative totals: integrate rate samples.
+  const todayPts = pts.filter((p) => p.t >= dayStart)
+  if (!todayPts.length) {
+    return { dayStart, rx: 0, tx: 0, lastTotalDown: 0, lastTotalUp: 0, hasCounters: false }
+  }
+  const fallbackStep = stepOf(records)
+  let rx = 0
+  let tx = 0
+  for (let i = 0; i < todayPts.length; i++) {
+    const dt =
+      i > 0
+        ? Math.min(fallbackStep * 2, Math.max(1, (todayPts[i].t - todayPts[i - 1].t) / 1000))
+        : fallbackStep
+    rx += todayPts[i].rxRate * dt
+    tx += todayPts[i].txRate * dt
+  }
+  return {
+    dayStart,
+    rx: Math.max(0, Math.round(rx)),
+    tx: Math.max(0, Math.round(tx)),
+    lastTotalDown: 0,
+    lastTotalUp: 0,
+    hasCounters: false,
+  }
+}
+
+/** Combine a node's cached daily traffic baseline with the latest live counters. */
+export function resolveDayTraffic(
+  base: DayTraffic | undefined,
+  totalDown: number,
+  totalUp: number,
+  dayStart: number,
+): { rx: number; tx: number } {
+  if (!base || base.dayStart !== dayStart) return { rx: 0, tx: 0 }
+  if (!base.hasCounters || (totalDown <= 0 && totalUp <= 0)) {
+    return { rx: base.rx, tx: base.tx }
+  }
+  const extraRx = totalDown >= base.lastTotalDown ? totalDown - base.lastTotalDown : totalDown
+  const extraTx = totalUp >= base.lastTotalUp ? totalUp - base.lastTotalUp : totalUp
+  return {
+    rx: Math.max(0, Math.round(base.rx + extraRx)),
+    tx: Math.max(0, Math.round(base.tx + extraTx)),
+  }
+}
+
 /**
  * Map a Komari node (with optional live stats) into the theme's Node.
  * `online` comes from the WebSocket's `online` UUID list.
  */
-export function toNode(n: KNode, stats: KStats | undefined, online: boolean, now: number): Node {
+export function toNode(
+  n: KNode,
+  stats: KStats | undefined,
+  online: boolean,
+  now: number,
+  dayBase?: DayTraffic,
+  dayStart = localDayStart(now),
+): Node {
   const id = idOf(n.uuid)
   const metrics = toMetrics(stats, n)
-  // Komari expresses a plan's length in days as a number; the theme stores it
-  // as a string and feeds it to cycle().
-  const billing = n.billing_cycle != null && n.billing_cycle > 0 ? String(n.billing_cycle) : ""
+  const billing = billingCycleToTheme(n.billing_cycle)
   const lastSeen = ts(stats?.updated_at || n.updated_at) || now
+  const totalRx = num(stats?.network?.totalDown)
+  const totalTx = num(stats?.network?.totalUp)
+  const trafficMode = n.traffic_limit_type || "max"
+  const monthUsed =
+    trafficMode === "up"
+      ? totalTx
+      : trafficMode === "down"
+        ? totalRx
+        : trafficMode === "max"
+          ? Math.max(totalRx, totalTx)
+          : trafficMode === "min"
+            ? Math.min(totalRx, totalTx)
+            : totalRx + totalTx
+  const day = resolveDayTraffic(dayBase, totalRx, totalTx, dayStart)
   return {
     id,
     name: n.name || n.uuid,
@@ -338,31 +599,37 @@ export function toNode(n: KNode, stats: KStats | undefined, online: boolean, now
     disk_total: num(n.disk_total),
     agent_version: "",
     price: num(n.price),
-    currency: n.currency || "USD",
+    currency: currencyToCode(n.currency),
     billing_cycle: billing,
-    expires_at: n.expired_at || null,
+    expires_at: normalizeExpiry(n.expired_at),
     traffic_limit: num(n.traffic_limit),
-    traffic_mode: n.traffic_limit_type || "max",
+    traffic_mode: trafficMode,
     traffic_reset_day: 0,
-    total_rx: num(stats?.network?.totalDown),
-    total_tx: num(stats?.network?.totalUp),
-    month_rx: num(stats?.network?.totalDown),
-    month_tx: num(stats?.network?.totalUp),
-    month_used: num(stats?.network?.totalDown) + num(stats?.network?.totalUp),
+    total_rx: totalRx,
+    total_tx: totalTx,
+    month_rx: totalRx,
+    month_tx: totalTx,
+    month_used: monthUsed,
     month_start: "",
-    day_rx: 0,
-    day_tx: 0,
+    day_rx: day.rx,
+    day_tx: day.tx,
   }
 }
 
 /** Convert the full Komari live payload into the theme's node list. */
-export function toNodes(list: KNode[], live: KLive | null, now = Date.now()): Node[] {
+export function toNodes(
+  list: KNode[],
+  live: KLive | null,
+  now = Date.now(),
+  dayTraffic?: ReadonlyMap<string, DayTraffic>,
+): Node[] {
   syncIds(list)
   const online = new Set(live?.data?.online ?? [])
   const stats = live?.data?.data ?? {}
+  const dayStart = localDayStart(now)
   return list
     .filter((n) => !n.hidden)
-    .map((n) => toNode(n, stats[n.uuid], online.has(n.uuid), now))
+    .map((n) => toNode(n, stats[n.uuid], online.has(n.uuid), now, dayTraffic?.get(n.uuid), dayStart))
 }
 
 // ---------------------------------------------------------------------------

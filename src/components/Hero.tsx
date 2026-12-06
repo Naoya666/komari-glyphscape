@@ -131,9 +131,11 @@ function Wake({ ids }: { ids: number[] }) {
     for (let i = 0; i < p.length - 1; i++) {
       const [p0, p1, p2, p3] = [p[i - 1] ?? p[i], p[i], p[i + 1], p[i + 2] ?? p[i + 1]]
       const lo = Math.min(p1[1], p2[1]), hi = Math.max(p1[1], p2[1])
+      const c1x = Math.min(p2[0], Math.max(p1[0], p1[0] + (p2[0] - p0[0]) / 6))
+      const c2x = Math.min(p2[0], Math.max(p1[0], p2[0] - (p3[0] - p1[0]) / 6))
       const c1y = Math.min(hi, Math.max(lo, p1[1] + (p2[1] - p0[1]) / 6))
       const c2y = Math.min(hi, Math.max(lo, p2[1] - (p3[1] - p1[1]) / 6))
-      d += ` C${p1[0] + (p2[0] - p0[0]) / 6},${c1y} ${p2[0] - (p3[0] - p1[0]) / 6},${c2y} ${p2[0]},${p2[1]}`
+      d += ` C${c1x},${c1y} ${c2x},${c2y} ${p2[0]},${p2[1]}`
     }
     return d
   }

@@ -5,7 +5,7 @@
     "zh-CN": "字符场景主题（Komari 移植版）：锦鲤/幽灵双场景、点阵地球仪、三网延迟与双币折算。",
     "en": "Glyphscape port for Komari: dual ASCII scenes, dot-matrix globe, tri-carrier latency and dual-currency cost."
   },
-  "version": "1.0.3",
+  "version": "1.0.4",
   "author": "Ethan2258 (original), port by WorkBuddy",
   "url": "https://github.com/jynn77/komari-glyphscape",
   "preview": "preview.png",

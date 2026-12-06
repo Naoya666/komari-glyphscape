@@ -1,5 +1,15 @@
 import assert from "node:assert/strict"
-import { regionToCode } from "./komari.ts"
+import {
+  billingCycleToTheme,
+  computeDayTraffic,
+  currencyToCode,
+  localDayStart,
+  normalizeExpiry,
+  regionToCode,
+  resolveDayTraffic,
+  toNode,
+  toNodes,
+} from "./komari.ts"
 
 // Komari stores region as a flag emoji built from the GeoIP ISO code, so the
 // globe and flag set (both keyed by two-letter code) need it converted back.
@@ -23,4 +33,151 @@ assert.equal(regionToCode(""), "")
 assert.equal(regionToCode("🌐"), "🌐")
 assert.equal(regionToCode(undefined), "")
 
-console.log("komari.regionToCode: ok")
+// Currency symbols and aliases normalize to ISO-4217 codes for rates/Intl.
+assert.equal(currencyToCode("¥"), "CNY")
+assert.equal(currencyToCode("￥"), "CNY")
+assert.equal(currencyToCode("$"), "USD")
+assert.equal(currencyToCode("€"), "EUR")
+assert.equal(currencyToCode("£"), "GBP")
+assert.equal(currencyToCode("HK$"), "HKD")
+assert.equal(currencyToCode("NT$"), "TWD")
+assert.equal(currencyToCode("JP¥"), "JPY")
+assert.equal(currencyToCode("eur"), "EUR")
+assert.equal(currencyToCode("USD"), "USD")
+assert.equal(currencyToCode(""), "USD")
+assert.equal(currencyToCode(undefined), "USD")
+
+// Komari integer-day billing cycles map to theme cycle tokens.
+assert.equal(billingCycleToTheme(30), "monthly")
+assert.equal(billingCycleToTheme(31), "monthly")
+assert.equal(billingCycleToTheme(90), "quarterly")
+assert.equal(billingCycleToTheme(180), "semiannual")
+assert.equal(billingCycleToTheme(365), "yearly")
+assert.equal(billingCycleToTheme(366), "yearly")
+assert.equal(billingCycleToTheme(730), "24m")
+assert.equal(billingCycleToTheme(1095), "36m")
+assert.equal(billingCycleToTheme(60), "2m")
+assert.equal(billingCycleToTheme(14), "14d")
+assert.equal(billingCycleToTheme(-1), "once")
+assert.equal(billingCycleToTheme(0), "")
+assert.equal(billingCycleToTheme(undefined), "")
+
+// Expiry normalization: ISO timestamps -> local YYYY-MM-DD, Go zero time -> null.
+assert.equal(normalizeExpiry("2027-08-30"), "2027-08-30")
+assert.equal(normalizeExpiry("0001-01-01T00:00:00Z"), null)
+assert.equal(normalizeExpiry("0001-01-01"), null)
+assert.equal(normalizeExpiry(""), null)
+assert.equal(normalizeExpiry(null), null)
+assert.equal(normalizeExpiry("not-a-date"), null)
+{
+  const exp = normalizeExpiry("2028-10-27T00:00:00Z")
+  assert.ok(exp && /^\d{4}-\d{2}-\d{2}$/.test(exp))
+  const expSpace = normalizeExpiry("2027-09-08 16:00:00+00:00")
+  assert.ok(expSpace && /^\d{4}-\d{2}-\d{2}$/.test(expSpace))
+}
+
+// Daily traffic computation from /api/records/load cumulative counters.
+{
+  const dayStart = new Date(2026, 11, 6, 0, 0, 0, 0).getTime()
+  const iso = (offsetMin: number) => new Date(dayStart + offsetMin * 60_000).toISOString()
+
+  // Midnight straddle interpolation + normal growth + counter reset mid-day.
+  const day = computeDayTraffic(
+    [
+      { time: iso(-5), net_total_down: 1000, net_total_up: 500 },
+      { time: iso(5), net_total_down: 2000, net_total_up: 1500 }, // half after midnight -> +500 / +500
+      { time: iso(60), net_total_down: 5000, net_total_up: 3500 }, // +3000 / +2000
+      { time: iso(120), net_total_down: 400, net_total_up: 200 }, // reset -> +400 / +200
+    ],
+    dayStart,
+  )
+  assert.equal(day.rx, 3900)
+  assert.equal(day.tx, 2700)
+  assert.equal(day.lastTotalDown, 400)
+  assert.equal(day.lastTotalUp, 200)
+  assert.equal(day.hasCounters, true)
+
+  // Combining baseline with newer live WebSocket totals.
+  assert.deepEqual(resolveDayTraffic(day, 650, 350, dayStart), { rx: 4150, tx: 2850 })
+  // Live counter reset after last history point.
+  assert.deepEqual(resolveDayTraffic(day, 100, 50, dayStart), { rx: 4000, tx: 2750 })
+  // Different calendar day resets to 0 until refreshed.
+  assert.deepEqual(resolveDayTraffic(day, 650, 350, dayStart + 86_400_000), { rx: 0, tx: 0 })
+
+  // Fallback to rate integration when net_total_* are missing.
+  const rateOnly = computeDayTraffic(
+    [
+      { time: iso(0), net_in: 100, net_out: 50 },
+      { time: iso(1), net_in: 200, net_out: 100 },
+    ],
+    dayStart,
+  )
+  assert.equal(rateOnly.hasCounters, false)
+  assert.equal(rateOnly.rx, 100 * 60 + 200 * 60)
+  assert.equal(rateOnly.tx, 50 * 60 + 100 * 60)
+}
+
+// End-to-end toNode / toNodes mapping including traffic_limit_type and daily traffic.
+{
+  const now = new Date(2026, 11, 6, 12, 0, 0, 0).getTime()
+  const dayStart = localDayStart(now)
+  const dayMap = new Map([
+    [
+      "u1",
+      { dayStart, rx: 1000, tx: 500, lastTotalDown: 10_000, lastTotalUp: 5_000, hasCounters: true },
+    ],
+  ])
+  const node = toNode(
+    {
+      uuid: "u1",
+      name: "Bero",
+      region: "🇩🇪",
+      price: 69,
+      currency: "€",
+      billing_cycle: 365,
+      expired_at: "2028-10-27T00:00:00Z",
+      traffic_limit: 100_000,
+      traffic_limit_type: "max",
+    },
+    { network: { down: 10, up: 5, totalDown: 12_000, totalUp: 6_000 } },
+    true,
+    now,
+    dayMap.get("u1"),
+    dayStart,
+  )
+  assert.equal(node.country, "DE")
+  assert.equal(node.currency, "EUR")
+  assert.equal(node.billing_cycle, "yearly")
+  assert.ok(node.expires_at && /^\d{4}-\d{2}-\d{2}$/.test(node.expires_at))
+  assert.equal(node.month_used, 12_000)
+  assert.equal(node.day_rx, 3000)
+  assert.equal(node.day_tx, 1500)
+
+  const list = toNodes(
+    [
+      {
+        uuid: "u1",
+        name: "Bero",
+        price: 69,
+        currency: "€",
+        billing_cycle: 365,
+        expired_at: "2028-10-27T00:00:00Z",
+        traffic_limit_type: "sum",
+      },
+    ],
+    {
+      status: "success",
+      data: {
+        online: ["u1"],
+        data: { u1: { network: { down: 10, up: 5, totalDown: 12_000, totalUp: 6_000 } } },
+      },
+    },
+    now,
+    dayMap,
+  )
+  assert.equal(list.length, 1)
+  assert.equal(list[0].month_used, 18_000)
+  assert.equal(list[0].day_rx, 3000)
+}
+
+console.log("komari adapter: ok")
