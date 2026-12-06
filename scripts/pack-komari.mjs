@@ -86,11 +86,11 @@ const archive = await zip.generateAsync({
 })
 if (archive.length > 32 * MiB) fail(`压缩包 ${(archive.length / MiB).toFixed(1)} MiB，超过 32 MiB`)
 
-const out = join(root, `${manifest.short}.zip`)
+const out = join(root, `komari-${manifest.short}-theme.zip`)
 writeFileSync(out, archive)
 const sha = createHash("sha256").update(archive).digest("hex")
 writeFileSync(`${out}.sha256`, `${sha}\n`)
 
-console.log(`${manifest.short}.zip  ${nameOf(manifest.name)} ${manifest.version}`)
+console.log(`komari-${manifest.short}-theme.zip  ${nameOf(manifest.name)} ${manifest.version}`)
 console.log(`  ${files} 个文件，解压后 ${(unpacked / MiB).toFixed(2)} MiB，压缩后 ${(archive.length / MiB).toFixed(2)} MiB`)
 console.log(`  sha256 ${sha}`)
