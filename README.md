@@ -1,6 +1,6 @@
 # 字景 · Glyphscape (Komari)
 
-[![License](https://img.shields.io/github/license/jynn77/komari-glyphscape?style=flat-square&color=5f8a52)](LICENSE)
+[![License](https://img.shields.io/github/license/Naoya666/komari-glyphscape?style=flat-square&color=5f8a52)](LICENSE)
 [![Komari](https://img.shields.io/badge/Komari-%E7%9B%91%E6%8E%A7%E4%B8%BB%E9%A2%98-2f5a92?style=flat-square)](https://github.com/komari-monitor/komari)
 
 [Komari](https://github.com/komari-monitor/komari) 监控状态页主题：页首嵌一片可随时切换的字符场景（**锦鲤池塘** / **幽灵鬼域**），随场景联动配色与图标，配有可交互点阵地球仪、卡片三网延迟色块、双币种成本折算与详情页监控图表。
@@ -45,14 +45,14 @@
 Komari 后台 **主题管理 → 导入主题**，填入仓库地址即可，Komari 会自动拉取最新 Release 的主题包安装：
 
 ```text
-https://github.com/jynn77/komari-glyphscape
+https://github.com/Naoya666/komari-glyphscape
 ```
 
 之后有新版本，在主题卡片点「更新」即可， Komari 会再次从最新 Release 拉取。
 
 ### 手动上传
 
-在 Komari 后台 **主题管理** 上传安装包 `komari-glyphscape-theme.zip`，设为当前主题即可。安装包可从 [Releases](https://github.com/jynn77/komari-glyphscape/releases/latest) 下载，或自行构建：
+在 Komari 后台 **主题管理** 上传安装包 `komari-glyphscape-theme.zip`，设为当前主题即可。安装包可从 [Releases](https://github.com/Naoya666/komari-glyphscape/releases/latest) 下载，或自行构建：
 
 ```bash
 npm ci
