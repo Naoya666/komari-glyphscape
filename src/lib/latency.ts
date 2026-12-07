@@ -23,14 +23,17 @@ export const SLOW_MS = 250
 export const DEFAULT_SLOTS = 30
 /** Keep the strip readable: too few blocks lose the trend, too many go hairline-thin on a card. */
 const MIN_SLOTS = 8
-const MAX_SLOTS = 60
+/** The card is only a couple hundred pixels wide, so 30 blocks is as fine as it reads. */
+const MAX_SLOTS = 30
 
 /**
  * How many blocks the strip should have, from the probe interval and window.
  * One block per interval puts one reading in each: a 300 s probe over an hour
- * is 12 blocks, not 30 blocks with 18 empty. Clamped so a very fast or very
- * slow probe still gives a readable strip; defaults to 30 when no step came
- * back. `hours` and `step` are both seconds.
+ * is 12 blocks, not 30 blocks with 18 empty. The count is capped at 30 -- on a
+ * card that is already fine-grained, and it is the natural ceiling for the 6 h
+ * and 24 h ranges too, where the raw count would run into the hundreds. Clamped
+ * so a very fast or very slow probe still gives a readable strip; defaults to
+ * 30 when no step came back. `hours` and `step` are both seconds.
  */
 export function slotCount(step: number | undefined, hours: number): number {
   if (!step || !Number.isFinite(step) || step <= 0 || !Number.isFinite(hours) || hours <= 0) return DEFAULT_SLOTS

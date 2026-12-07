@@ -49,10 +49,13 @@ eq(carryForward([undefined, undefined, 25]), {
 // All empty stays empty.
 eq(carryForward([undefined, undefined]), { slots: [undefined, undefined], filled: [false, false] }, "全空")
 
-// Adaptive block count: one block per probe interval.
+// Adaptive block count: one block per probe interval, capped at 30.
 eq(slotCount(300, 1), 12, "300 s 间隔 / 1 小时 = 12 格")
-eq(slotCount(300, 6), 60, "300 s 间隔 / 6 小时 达到上限 60 格")
-eq(slotCount(60, 1), 60, "60 s 间隔 / 1 小时 = 60 格")
+eq(slotCount(300, 6), 30, "300 s 间隔 / 6 小时 封顶 30 格")
+eq(slotCount(300, 24), 30, "300 s 间隔 / 24 小时 封顶 30 格")
+eq(slotCount(60, 6), 30, "60 s 间隔 / 6 小时 封顶 30 格")
+eq(slotCount(60, 24), 30, "60 s 间隔 / 24 小时 封顶 30 格")
+eq(slotCount(60, 1), 30, "60 s 间隔 / 1 小时 封顶 30 格")
 eq(slotCount(600, 1), 8, "600 s 间隔 / 1 小时 达到下限 8 格")
 eq(slotCount(undefined, 1), 30, "未知间隔回退到 30 格")
 eq(slotCount(0, 1), 30, "间隔为 0 回退到 30 格")
