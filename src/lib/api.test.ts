@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
-import { api, groupsOf, history, reuseNodes, safeNodes, sample, speedHistory, throughput, type Node } from "./api.ts"
+import { api, groupsOf, history, reuseNodes, safeNodes, sample, shouldCommitNodes, speedHistory, throughput, type Node } from "./api.ts"
 
 const node = { id: 1, metrics: { uptime: 100, cpu: 1, load: [0.1, 0.2, 0.3],
   mem_total: 1024, mem_used: 512, swap_total: 0, swap_used: 0, disk_total: 2048, disk_used: 1024,
@@ -87,4 +87,16 @@ console.log("throughput is kept per node")
   await Promise.all([p3, p4])
   assert.deepEqual(started, ["/api/bg1", "/api/bg2", "/api/fg", "/api/bg3"])
   console.log("priority history queries jump the queue")
+}
+
+// Initial merge waits for the first live frame so visible nodes do not flash
+// offline while /api/nodes outruns the WebSocket handshake; an empty visible
+// list or an expired wait fallback still commits immediately.
+{
+  assert.equal(shouldCommitNodes({ staticLoaded: false, visibleCount: 0, hasLive: true, fallback: true }), false)
+  assert.equal(shouldCommitNodes({ staticLoaded: true, visibleCount: 5, hasLive: false, fallback: false }), false)
+  assert.equal(shouldCommitNodes({ staticLoaded: true, visibleCount: 5, hasLive: true, fallback: false }), true)
+  assert.equal(shouldCommitNodes({ staticLoaded: true, visibleCount: 5, hasLive: false, fallback: true }), true)
+  assert.equal(shouldCommitNodes({ staticLoaded: true, visibleCount: 0, hasLive: false, fallback: false }), true)
+  console.log("node commits wait for live status before rendering")
 }

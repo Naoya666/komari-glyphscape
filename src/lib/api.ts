@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import { readNodesSnapshot, recordNodesSnapshot } from "./admin.ts"
 import { whenStill } from "./still.ts"
@@ -420,6 +420,33 @@ export function reuseNodes(previous: Map<number, Node>, next: Node[]): Node[] {
 }
 
 /**
+ * How long initial load waits for the first live WebSocket frame after
+ * `/api/nodes` resolves before falling back to showing static node info.
+ */
+export const LIVE_WAIT_MS = 3000
+
+export type MergeGate = {
+  staticLoaded: boolean
+  visibleCount: number
+  hasLive: boolean
+  fallback: boolean
+}
+
+/**
+ * Whether `useNodes` has enough data to commit a node list to the UI.
+ *
+ * Komari splits static machine info (`/api/nodes`) from live online status
+ * (`/api/clients` WebSocket). Committing static nodes before the first live
+ * frame arrives flashes every node as offline for ~1 s; hold off until a live
+ * frame arrives, there are no visible nodes, or the wait fallback expires.
+ */
+export function shouldCommitNodes(state: MergeGate): boolean {
+  if (!state.staticLoaded) return false
+  if (state.visibleCount === 0) return true
+  return state.hasLive || state.fallback
+}
+
+/**
  * Live node list. Komari splits this across two sources: `/api/nodes` carries
  * the static machine info (name, specs, price), and the `/api/clients` WebSocket
  * pushes live stats keyed by UUID every two seconds. The two are merged here
@@ -434,6 +461,7 @@ export function useNodes() {
     if (speedHistory.length === 0) sample(safe)
     return safe
   })
+  const initialRendered = useRef(nodes !== null)
   const [error, setError] = useState<string | null>(null)
   const [closed, setClosed] = useState(false)
 
@@ -443,44 +471,87 @@ export function useNodes() {
     let retry: ReturnType<typeof setTimeout> | null = null
     let silent: ReturnType<typeof setTimeout> | null = null
     let heartbeat: ReturnType<typeof setInterval> | null = null
+    let liveWait: ReturnType<typeof setTimeout> | null = null
 
     // Static node info from /api/nodes, and the last live frame. Komari's WS
     // frame has only stats + online list, so the static part is retained and
     // re-merged on every push.
     let staticList: KNode[] = []
+    let staticLoaded = false
+    let staticInFlight: Promise<KNode[] | null> | null = null
     let live: KLive | null = null
-    let gap = true
+    let liveFresh = false
+    let fallback = false
+    let needBackfill = true
+    let needDayTraffic = true
     let previous = new Map<number, Node>()
+    let hasCommittedLive = false
+    let rendered = initialRendered.current
 
     let epoch = 0
+    const visibleOf = (list: KNode[]) => list.filter((n) => !n.hidden)
+    const clearLiveWait = () => {
+      if (liveWait) {
+        clearTimeout(liveWait)
+        liveWait = null
+      }
+    }
+    const canMerge = () =>
+      shouldCommitNodes({
+        staticLoaded,
+        visibleCount: visibleOf(staticList).length,
+        hasLive: live !== null && liveFresh,
+        fallback,
+      })
+
+    const scheduleLiveWait = () => {
+      if (liveWait || rendered || fallback || (live !== null && liveFresh)) return
+      const started = epoch
+      liveWait = setTimeout(() => {
+        liveWait = null
+        if (started !== epoch || liveFresh || rendered) return
+        fallback = true
+        if (canMerge()) merge()
+      }, LIVE_WAIT_MS)
+    }
+
     const merge = () => {
       const now = Date.now()
-      const list = toNodes(staticList, live, now, dayTrafficCache)
+      const hasLive = live !== null && liveFresh
+      const list = toNodes(staticList, hasLive ? live : null, now, dayTrafficCache)
       const safe = reuseNodes(previous, safeNodes(list))
       previous = new Map(safe.map((n) => [n.id, n]))
       const started = epoch
-      const visibleUuids = staticList.filter((n) => !n.hidden).map((n) => n.uuid)
-      if (gap) {
-        void backfill(safe.filter((n) => n.online && n.metrics).map((n) => n.id), now - SPEED_WINDOW, now)
+      const visibleUuids = visibleOf(staticList).map((n) => n.uuid)
+      if (hasLive) {
+        clearLiveWait()
+        if (needBackfill) {
+          needBackfill = false
+          void backfill(safe.filter((n) => n.online && n.metrics).map((n) => n.id), now - SPEED_WINDOW, now)
+        }
+        hasCommittedLive = true
+        sample(safe, now)
+      }
+      if (needDayTraffic) {
+        needDayTraffic = false
         void loadDayTraffic(visibleUuids, () => {
-          if (started === epoch) merge()
+          if (started === epoch && canMerge()) merge()
         }, true)
       } else {
         void loadDayTraffic(visibleUuids, () => {
-          if (started === epoch) merge()
+          if (started === epoch && canMerge()) merge()
         })
       }
-      gap = false
-      sample(safe, now)
+      rendered = true
       whenStill("nodes", () => {
         setNodes(safe)
-        record(safe)
+        if (hasLive || visibleUuids.length === 0) record(safe)
         setError(null)
         setClosed(false)
       })
     }
 
-    // Session snapshot for handoffs; written on the first push and on page exit.
+    // Session snapshot for handoffs; written on the first live push and on page exit.
     let saved = false
     const record = (list: Node[]) => {
       if (saved) return
@@ -488,60 +559,90 @@ export function useNodes() {
       recordNodesSnapshot(list)
     }
     const save = () => {
-      if (previous.size) recordNodesSnapshot([...previous.values()])
+      if (previous.size && hasCommittedLive) recordNodesSnapshot([...previous.values()])
     }
 
     // Fetch static info. Resolves once; live updates come from the socket.
-    const fetchStatic = () => {
+    const fetchStatic = (commit = true): Promise<KNode[] | null> => {
+      if (staticInFlight) return staticInFlight
       const started = epoch
-      return api<KNode[]>("/nodes")
+      const req = api<KNode[]>("/nodes")
         .then((list) => {
-          if (started !== epoch) return
+          if (started !== epoch) return null
           staticList = Array.isArray(list) ? list : []
-          merge()
+          staticLoaded = true
+          if (commit) {
+            if (canMerge()) merge()
+            else scheduleLiveWait()
+          }
+          return staticList
         })
         .catch((e: Error) => {
-          if (started !== epoch) return
-          if (e instanceof ApiError && e.status === 0 && socket?.readyState === WebSocket.OPEN) return
+          if (started !== epoch) return null
+          if (e instanceof ApiError && e.status === 0 && socket?.readyState === WebSocket.OPEN) return null
           setError(e.message)
           if (e instanceof ApiError && e.status === 401) setClosed(true)
+          return null
         })
+        .finally(() => {
+          if (staticInFlight === req) staticInFlight = null
+        })
+      staticInFlight = req
+      return req
     }
 
     // Poll fallback: refetch stats from /api/recent for each node when the
     // socket is unavailable. Uses the theme's history queue via plain api().
-    const pollOnce = () => {
-      fetchStatic()
-      if (!staticList.length) return
-      Promise.all(staticList.map((n) =>
-        api<{ records?: unknown[] }>(`/recent/${encodeURIComponent(n.uuid)}`).catch(() => ({ records: [] })),
-      )).then((responses) => {
-        const data: Record<string, import("./komari.ts").KStats> = {}
-        const online: string[] = []
-        staticList.forEach((n, i) => {
-          const recs = responses[i]?.records
-          if (!recs?.length) return
-          const r = recs[0] as Record<string, number | string>
-          data[n.uuid] = {
-            cpu: { usage: Number(r.cpu) || 0 },
-            ram: { total: Number(r.ram_total) || 0, used: Number(r.ram) || 0 },
-            swap: { total: Number(r.swap_total) || 0, used: Number(r.swap) || 0 },
-            disk: { total: Number(r.disk_total) || 0, used: Number(r.disk) || 0 },
-            network: {
-              up: Number(r.net_out) || 0, down: Number(r.net_in) || 0,
-              totalUp: Number(r.net_total_up) || 0, totalDown: Number(r.net_total_down) || 0,
-            },
-            load: { load1: Number(r.load) || 0, load5: Number(r.load5) || 0, load15: Number(r.load15) || 0 },
-            connections: { tcp: Number(r.connections) || 0, udp: Number(r.connections_udp) || 0 },
-            process: Number(r.process) || 0,
-            uptime: 0,
-            updated_at: String(r.time ?? ""),
-          }
-          online.push(n.uuid)
-        })
-        live = { status: "success", data: { online, data } }
-        merge()
+    const pollOnce = async (refreshStatic = true) => {
+      const started = epoch
+      const list = refreshStatic || !staticLoaded ? ((await fetchStatic(false)) ?? staticList) : staticList
+      if (started !== epoch) return
+      const visible = visibleOf(list)
+      if (!visible.length) {
+        if (canMerge()) merge()
+        return
+      }
+      const responses = await Promise.all(visible.map((n) =>
+        api<unknown[] | { records?: unknown[] }>(`/recent/${encodeURIComponent(n.uuid)}`).catch(() => ({ records: [] })),
+      ))
+      if (started !== epoch) return
+      const data: Record<string, import("./komari.ts").KStats> = {}
+      const online: string[] = []
+      visible.forEach((n, i) => {
+        const resp = responses[i]
+        const recs = Array.isArray(resp) ? resp : resp?.records
+        if (!recs?.length) return
+        const r = (Array.isArray(resp) ? recs[recs.length - 1] : recs[0]) as Record<string, number | string>
+        data[n.uuid] = {
+          cpu: { usage: Number(r.cpu) || 0 },
+          ram: { total: Number(r.ram_total) || 0, used: Number(r.ram) || 0 },
+          swap: { total: Number(r.swap_total) || 0, used: Number(r.swap) || 0 },
+          disk: { total: Number(r.disk_total) || 0, used: Number(r.disk) || 0 },
+          network: {
+            up: Number(r.net_out) || 0, down: Number(r.net_in) || 0,
+            totalUp: Number(r.net_total_up) || 0, totalDown: Number(r.net_total_down) || 0,
+          },
+          load: { load1: Number(r.load) || 0, load5: Number(r.load5) || 0, load15: Number(r.load15) || 0 },
+          connections: { tcp: Number(r.connections) || 0, udp: Number(r.connections_udp) || 0 },
+          process: Number(r.process) || 0,
+          uptime: 0,
+          updated_at: String(r.time ?? ""),
+        }
+        online.push(n.uuid)
       })
+      live = { status: "success", data: { online, data } }
+      liveFresh = true
+      fallback = false
+      clearLiveWait()
+      if (canMerge()) merge()
+    }
+
+    const startPolling = () => {
+      if (poll) return
+      poll = setInterval(() => {
+        void pollOnce(true)
+      }, 5000)
+      void pollOnce(false)
     }
 
     const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/clients`
@@ -550,7 +651,7 @@ export function useNodes() {
       try {
         opened = new WebSocket(url)
       } catch {
-        poll ??= setInterval(pollOnce, 5000)
+        startPolling()
         return
       }
       socket = opened
@@ -563,6 +664,7 @@ export function useNodes() {
       }
       watch()
       opened.onopen = () => {
+        if (socket !== opened) return
         // Komari expects a request to start the stream, repeated as a heartbeat.
         opened.send("get")
         heartbeat = setInterval(() => {
@@ -570,14 +672,17 @@ export function useNodes() {
         }, 2000)
       }
       opened.onmessage = (event) => {
+        if (socket !== opened || opened.readyState !== WebSocket.OPEN) return
         try {
           const frame = JSON.parse(typeof event.data === "string" ? event.data : "") as KLive
-          if (opened.readyState !== WebSocket.OPEN) return
           if (frame?.status === "success" && frame.data?.online && frame.data?.data) {
             live = frame
+            liveFresh = true
+            fallback = false
+            clearLiveWait()
             watch()
             // Static info may still be in flight; merge once it is known.
-            if (staticList.length) merge()
+            if (canMerge()) merge()
             if (poll) { clearInterval(poll); poll = null }
           }
         } catch (e) {
@@ -586,9 +691,10 @@ export function useNodes() {
       }
       opened.onerror = () => opened.close()
       opened.onclose = () => {
+        if (socket !== opened) return
         if (silent) clearTimeout(silent)
         if (heartbeat) { clearInterval(heartbeat); heartbeat = null }
-        poll ??= setInterval(pollOnce, 5000)
+        startPolling()
         retry = setTimeout(connect, 5000)
       }
     }
@@ -596,6 +702,8 @@ export function useNodes() {
     const pause = () => {
       save()
       epoch++
+      staticInFlight = null
+      clearLiveWait()
       if (socket) {
         socket.onclose = null
         socket.close()
@@ -609,8 +717,11 @@ export function useNodes() {
     }
     const resume = () => {
       pause()
-      gap = true
-      fetchStatic()
+      needBackfill = true
+      needDayTraffic = true
+      liveFresh = false
+      fallback = false
+      void fetchStatic()
       connect()
     }
     const visibility = () => (document.hidden ? pause() : resume())
