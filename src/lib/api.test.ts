@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
-import { api, groupsOf, history, safeNodes, sample, speedHistory, throughput, type Node } from "./api.ts"
+import { api, groupsOf, history, reuseNodes, safeNodes, sample, speedHistory, throughput, type Node } from "./api.ts"
 
 const node = { id: 1, metrics: { uptime: 100, cpu: 1, load: [0.1, 0.2, 0.3],
   mem_total: 1024, mem_used: 512, swap_total: 0, swap_used: 0, disk_total: 2048, disk_used: 1024,
@@ -18,6 +18,17 @@ console.log("invalid live reports are isolated")
 // Tabs follow the node order; ungrouped nodes and a hub without the field add none.
 assert.deepEqual(groupsOf([{ group: "东京" }, { group: "" }, {}, { group: "香港" }, { group: "东京" }]), ["东京", "香港"])
 console.log("groups follow the node order")
+
+// reuseNodes keeps the previous node identity when tags (a string array) are unchanged,
+// and yields the new object when tags change.
+{
+  const prev = { ...node, tags: ["skyline", "1Gbps", "9950x"] } as Node
+  const same = { ...node, tags: ["skyline", "1Gbps", "9950x"] } as Node
+  const changed = { ...node, tags: ["skyline", "10Gbps", "9950x"] } as Node
+  const map = new Map([[prev.id, prev]])
+  assert.equal(reuseNodes(map, [same])[0], prev)
+  assert.equal(reuseNodes(map, [changed])[0], changed)
+}
 
 // Throughput is kept per node, so any selection of them has its own line, and a
 // node that is not reporting adds nothing to it.

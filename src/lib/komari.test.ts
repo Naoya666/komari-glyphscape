@@ -5,6 +5,7 @@ import {
   currencyToCode,
   localDayStart,
   normalizeExpiry,
+  parseTags,
   regionToCode,
   resolveDayTraffic,
   toNode,
@@ -77,6 +78,14 @@ assert.equal(normalizeExpiry("not-a-date"), null)
   assert.ok(expSpace && /^\d{4}-\d{2}-\d{2}$/.test(expSpace))
 }
 
+// Tag parsing: semicolon-separated labels, optional Komari <color> suffix, trim, dedupe.
+assert.deepEqual(parseTags("skyline;1Gbps;9950x"), ["skyline", "1Gbps", "9950x"])
+assert.deepEqual(parseTags(" CN2<blue> ; 1Gbps<#22c55e> ; ; 9950x ; 1Gbps "), ["CN2", "1Gbps", "9950x"])
+assert.deepEqual(parseTags("<10ms; >1Gbps"), ["<10ms", ">1Gbps"])
+assert.deepEqual(parseTags("<blue>; ;"), [])
+assert.deepEqual(parseTags(""), [])
+assert.deepEqual(parseTags(undefined), [])
+
 // Daily traffic computation from /api/records/load cumulative counters.
 {
   const dayStart = new Date(2026, 11, 6, 0, 0, 0, 0).getTime()
@@ -137,6 +146,7 @@ assert.equal(normalizeExpiry("not-a-date"), null)
       currency: "€",
       billing_cycle: 365,
       expired_at: "2028-10-27T00:00:00Z",
+      tags: "skyline;1Gbps;9950x",
       traffic_limit: 100_000,
       traffic_limit_type: "max",
     },
@@ -147,6 +157,7 @@ assert.equal(normalizeExpiry("not-a-date"), null)
     dayStart,
   )
   assert.equal(node.country, "DE")
+  assert.deepEqual(node.tags, ["skyline", "1Gbps", "9950x"])
   assert.equal(node.currency, "EUR")
   assert.equal(node.billing_cycle, "yearly")
   assert.ok(node.expires_at && /^\d{4}-\d{2}-\d{2}$/.test(node.expires_at))

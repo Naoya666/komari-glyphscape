@@ -79,7 +79,7 @@ export function searchNodes(nodes: Node[], query: string): Node[] {
   if (!words.length) return nodes
   return nodes.filter((n) => {
     const text = [
-      n.name, n.group, n.country, n.country && countryName(n.country), n.os, n.arch, n.virt, n.public_remark,
+      n.name, n.group, ...(n.tags ?? []), n.country, n.country && countryName(n.country), n.os, n.arch, n.virt, n.public_remark,
       n.remark, n.hostname, n.ip,
     ].filter(Boolean).join("\n").toLowerCase()
     return words.every((word) => text.includes(word))

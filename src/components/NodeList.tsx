@@ -71,9 +71,10 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
   ]
   // A hub that has never filled in a price would otherwise show 免费 on every card.
   const priced = price && nodes.some((n) => n.price > 0)
-  // Whether the cards keep a line for the operator's remark: on all of them if
-  // any shown has one, so the rows line up, and on none otherwise.
+  // Whether the cards keep a line for the operator's remark or tags: on all of
+  // them if any shown has one, so the rows line up, and on none otherwise.
   const remarks = shown.some((n) => n.public_remark)
+  const hasTags = shown.some((n) => (n.tags?.length ?? 0) > 0)
   const wide = useWide()
 
   return (
@@ -169,7 +170,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
         <div className="py-10">
           <EmptyState
             icon={SearchIcon}
-            title={filters.query.trim() ? `没有名称或备注含「${filters.query.trim()}」的节点` : "没有符合条件的节点"}
+            title={filters.query.trim() ? `没有名称、标签或备注含「${filters.query.trim()}」的节点` : "没有符合条件的节点"}
             action={narrowed ? { label: "清除筛选", onClick: () => onFilters({ ...NO_FILTERS, sort: filters.sort }) } : undefined}
           >
             {narrowed ? `换个关键词或筛选条件，或清除筛选看全部 ${nodes.length} 台。` : undefined}
@@ -184,7 +185,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
       ) : (
         <div className="grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" onPointerEnter={onPrefetch} onFocus={onPrefetch}>
           {shown.map((n) => (
-            <NodeCard key={n.id} node={n} price={priced} remarks={remarks} rates={rates} primary={primary} onOpen={onOpen} />
+            <NodeCard key={n.id} node={n} price={priced} remarks={remarks} tags={hasTags} rates={rates} primary={primary} onOpen={onOpen} />
           ))}
         </div>
       )}

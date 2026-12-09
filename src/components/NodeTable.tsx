@@ -1,7 +1,7 @@
 import { memo } from "react"
 
 import { PingCell, type OpenNode } from "@/components/CardPing"
-import { Country, daysLeft, deployed, monthUsage } from "@/components/NodeCard"
+import { CardTags, Country, daysLeft, deployed, monthUsage } from "@/components/NodeCard"
 import { Card } from "@/components/ui/card"
 import type { Node } from "@/lib/api"
 import { convert, remaining, type Rates } from "@/lib/cost"
@@ -118,6 +118,7 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
         <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
           {n.public_remark || [n.virt !== "none" && n.virt, n.arch, n.cpu_cores ? `${n.cpu_cores} 核` : ""].filter(Boolean).join(" · ") || "等待首次上报"}
         </div>
+        {n.tags?.length ? <CardTags tags={n.tags} className="mt-1" /> : null}
       </div>
       <div className="tnum min-w-0 text-xs">
         <div className="flex items-center gap-1.5">

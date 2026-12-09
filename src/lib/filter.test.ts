@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
 import type { Node } from "./api.ts"
-import { isSortKey, sortNodes } from "./filter.ts"
+import { isSortKey, searchNodes, sortNodes } from "./filter.ts"
 
 const make = (id: number, sort = id): Node => ({ id, sort, name: `n${id}` } as Node)
 
@@ -21,4 +21,14 @@ assert.deepEqual(
   sortNodes(nodes, "ping", ranks).map((n) => n.id),
   [3, 4, 1, 2, 5],
 )
+
+// Search matches across Komari node tags as well as name and remarks.
+const tagged = [
+  { ...make(1), name: "MeowBox-JP", tags: ["skyline", "1Gbps", "9950x"] },
+  { ...make(2), name: "Other-US", tags: ["BGP", "10Gbps"] },
+] as Node[]
+assert.deepEqual(searchNodes(tagged, "9950x").map((n) => n.id), [1])
+assert.deepEqual(searchNodes(tagged, "skyline 1gbps").map((n) => n.id), [1])
+assert.deepEqual(searchNodes(tagged, "bgp").map((n) => n.id), [2])
+
 console.log("filter 校验通过")

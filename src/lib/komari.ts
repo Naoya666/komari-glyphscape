@@ -378,6 +378,25 @@ export function billingCycleToTheme(days: number | undefined): string {
 }
 
 /**
+ * Komari stores node tags as a semicolon-separated string (`skyline;1Gbps;9950x`),
+ * optionally carrying a trailing color token (`CN2<blue>`, `BGP<#3b82f6>`).
+ * Split, strip any trailing color suffix, trim, and deduplicate while keeping order.
+ */
+export function parseTags(raw: string | undefined): string[] {
+  if (!raw) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const part of raw.split(";")) {
+    const label = part.trim().replace(/<([a-zA-Z]+|#[0-9a-fA-F]{3,8})>$/, "").trim()
+    if (label && !seen.has(label)) {
+      seen.add(label)
+      out.push(label)
+    }
+  }
+  return out
+}
+
+/**
  * Komari returns `expired_at` as an RFC3339 / ISO timestamp (and Go zero time
  * `0001-01-01T00:00:00Z` when unset). Glyphscape expects a plain `YYYY-MM-DD`
  * date string or `null`.
@@ -576,6 +595,7 @@ export function toNode(
             ? Math.min(totalRx, totalTx)
             : totalRx + totalTx
   const day = resolveDayTraffic(dayBase, totalRx, totalTx, dayStart)
+  const tags = parseTags(n.tags)
   return {
     id,
     name: n.name || n.uuid,
@@ -584,6 +604,7 @@ export function toNode(
     online,
     country: regionToCode(n.region),
     group: n.group || undefined,
+    tags: tags.length ? tags : undefined,
     public_remark: n.public_remark || undefined,
     last_seen: lastSeen,
     last_seen_ago: Math.max(0, Math.round((now - lastSeen) / 1000)),

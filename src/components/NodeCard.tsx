@@ -1,4 +1,4 @@
-import { memo, type CSSProperties } from "react"
+import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from "react"
 import { BackIcon, InIcon, OutIcon, TagIcon } from "@/components/icons"
 import {
   siAlmalinux, siAlpinelinux, siArchlinux, siCentos, siDebian, siFedora, siLinux, siOpensuse, siRedhat,
@@ -264,13 +264,124 @@ const CardHead = memo(function CardHead({ node, name, os, virt, arch, days, stat
   a.node.country === b.node.country && a.name === b.name && a.os === b.os && a.virt === b.virt && a.arch === b.arch &&
   a.days === b.days && a.status.word === b.status.word && a.status.label === b.status.label && a.status.full === b.status.full && a.status.tone === b.status.tone)
 
+const TAG_GAP = 6
+// Width reserved for the "+N" overflow pill: "+9" is ~24 px, "+99" is ~30 px.
+const moreWidth = (hidden: number) => (hidden >= 10 ? 32 : 26)
+
+function fitTags(available: number, widths: number[]): number {
+  const n = widths.length
+  if (n === 0) return 0
+  let total = 0
+  for (let i = 0; i < n; i++) total += (i > 0 ? TAG_GAP : 0) + widths[i]
+  if (total <= available + 1) return n
+  let used = 0
+  let fit = 0
+  for (let i = 0; i < n; i++) {
+    const next = used + (i > 0 ? TAG_GAP : 0) + widths[i]
+    const hidden = n - (i + 1)
+    const need = hidden > 0 ? next + TAG_GAP + moreWidth(hidden) : next
+    if (need > available + 1) break
+    used = next
+    fit = i + 1
+  }
+  return Math.max(1, fit)
+}
+
+function sameTags(a?: string[], b?: string[]): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/**
+ * Compact single-line tag pills under a card's header (or a table row's name).
+ * Measures once per tag list and folds any overflow into a "+N" pill with the
+ * hidden labels on hover, so cards stay compact and aligned across a grid row.
+ */
+export const CardTags = memo(function CardTags({ tags, reserve = false, className = "mt-2" }: {
+  tags?: string[]
+  /** Keep the row's height empty when a neighbour card has tags, so meters line up. */
+  reserve?: boolean
+  className?: string
+}) {
+  const list = tags ?? []
+  const tagsKey = list.join("\0")
+  const boxRef = useRef<HTMLDivElement>(null)
+  const widthsRef = useRef<{ key: string; widths: number[] }>({ key: "", widths: [] })
+  const [fitState, setFitState] = useState<{ key: string; count: number } | null>(null)
+
+  const count = list.length <= 1 ? list.length : fitState?.key === tagsKey ? fitState.count : list.length
+
+  useLayoutEffect(() => {
+    if (list.length <= 1) return
+    const box = boxRef.current
+    if (!box) return
+
+    const update = () => {
+      const avail = box.clientWidth
+      if (avail <= 0) return
+      if (widthsRef.current.key !== tagsKey || widthsRef.current.widths.length !== list.length) {
+        const items = box.querySelectorAll<HTMLElement>("[data-tag-pill]")
+        if (items.length !== list.length) return
+        widthsRef.current = {
+          key: tagsKey,
+          widths: Array.from(items, (el) => el.getBoundingClientRect().width),
+        }
+      }
+      const next = fitTags(avail, widthsRef.current.widths)
+      setFitState((prev) => (prev?.key === tagsKey && prev.count === next ? prev : { key: tagsKey, count: next }))
+    }
+
+    update()
+    if (typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(update)
+    ro.observe(box)
+    return () => ro.disconnect()
+  }, [tagsKey, list.length])
+
+  if (!list.length) {
+    return reserve ? <div className={cn("h-5 max-sm:hidden", className)} aria-hidden /> : null
+  }
+
+  const visible = list.slice(0, count)
+  const hidden = list.slice(count)
+
+  return (
+    <div ref={boxRef} className={cn("flex h-5 min-w-0 items-center gap-1.5 overflow-hidden", className)}>
+      {visible.map((tag, i) => (
+        <span
+          key={`${i}:${tag}`}
+          data-tag-pill=""
+          data-tip={tag}
+          data-tip-overflow=""
+          className={cn(
+            "inline-block h-[19px] rounded-md border border-border/70 bg-secondary/50 px-1.5 text-[11px] leading-[17px] text-muted-foreground",
+            count === 1 ? "max-w-full min-w-0 truncate" : "shrink-0 whitespace-nowrap",
+          )}
+        >
+          {tag}
+        </span>
+      ))}
+      {hidden.length > 0 && (
+        <span
+          className="tnum inline-block h-[19px] shrink-0 rounded-md border border-dashed border-border px-1.5 text-[11px] leading-[17px] text-muted-foreground whitespace-nowrap"
+          data-tip={hidden.join(" · ")}
+        >
+          +{hidden.length}
+        </span>
+      )}
+    </div>
+  )
+}, (a, b) => a.reserve === b.reserve && a.className === b.className && sameTags(a.tags, b.tags))
+
 /**
  * One node, as a card. Memoised: the list hands it the node object the last
  * push left unchanged (see reuseNodes) and one onOpen for every card, taking the
  * id, so a card whose node did not move is skipped outright, and one whose did
  * draws again only the parts that changed.
  */
-export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, primary, onOpen }: {
+export const NodeCard = memo(function NodeCard({ node, price, remarks, tags, rates, primary, onOpen }: {
   node: Node
   /** Whether to draw the price row: the operator's setting, and some node having a price. */
   price: boolean
@@ -279,6 +390,8 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
    * remark's line, empty or not, so the meters of a row of cards line up.
    */
   remarks: boolean
+  /** Same alignment rule for Komari's semicolon-separated node tags. */
+  tags: boolean
   rates: Rates
   primary: "CNY" | "USD"
   onOpen: OpenNode
@@ -324,6 +437,8 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
         days={days}
         status={statusOf(node)}
       />
+
+      {(node.tags?.length || tags) ? <CardTags tags={node.tags} reserve={tags} /> : null}
 
       {/* What the operator wants a visitor to know about this node, in their
           words. Plain text, one line; the whole of it is on the node's page.
@@ -456,6 +571,18 @@ export function NodeHead({ node, onBack }: { node: Node; onBack: () => void }) {
       <p className="mt-3 text-sm text-muted-foreground">
         {[osName(node.os), node.virt !== "none" ? node.virt : "", node.arch].filter(Boolean).join(" · ") || "等待首次上报"}
       </p>
+      {node.tags && node.tags.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {node.tags.map((tag, i) => (
+            <span
+              key={`${i}:${tag}`}
+              className="inline-flex h-5 items-center rounded-md border border-border/70 bg-secondary/50 px-2 text-xs leading-none text-muted-foreground"
+            >
+              {tag}
+            </span>
+          ))}
+        </div>
+      )}
       {node.public_remark && (
         <p className="mt-4 max-w-2xl border-l-2 border-marker/60 pl-3 text-sm leading-relaxed break-words">
           {node.public_remark}

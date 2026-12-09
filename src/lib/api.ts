@@ -38,6 +38,8 @@ export type Node = {
   country: string
   /** Set by the operator; empty is ungrouped. Absent from a hub predating groups. */
   group?: string
+  /** Operator tags, parsed from Komari's semicolon-separated `tags` field. */
+  tags?: string[]
   /** One line the operator wrote for visitors, plain text; empty for none. Absent on older hubs. */
   public_remark?: string
   last_seen: number
